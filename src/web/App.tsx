@@ -9,6 +9,15 @@ type DraftLine = { key: number; name: string; quantity: string; unit: string };
 
 const formatLine = (l: GroceryLine) => [l.quantity, l.unit, l.name].filter((p) => p !== null).join(" ");
 
+// The time an open session started, with its date when that was not today, so an old one stands out.
+function formatSince(iso: string): string {
+  const at = new Date(iso);
+  const time = { hour: "2-digit", minute: "2-digit" } as const;
+  return at.toDateString() === new Date().toDateString()
+    ? at.toLocaleTimeString([], time)
+    : at.toLocaleString([], { weekday: "short", day: "numeric", month: "short", ...time });
+}
+
 // The one screen: recipes, the week, and the grocery list built from them.
 export function App() {
   const [board, setBoard] = useState<Board | null>(null);
@@ -94,23 +103,20 @@ export function App() {
         <>
           <section aria-labelledby="planning">
             <h2 id="planning">Planning</h2>
-            {board.planningSince === null ? (
-              <div className="card">
+            <div className="card">
+              {board.planningSince !== null && <p className="muted">Planning since {formatSince(board.planningSince)}</p>}
+              {/* Start stays available while a session is open: pressing it again replaces a forgotten start. */}
+              <div className="actions">
                 <button type="button" onClick={() => void run(api.startPlanning)}>
                   Start planning
                 </button>
+                {board.planningSince !== null && (
+                  <button type="button" onClick={() => void run(api.finishPlanning)}>
+                    List done
+                  </button>
+                )}
               </div>
-            ) : (
-              <div className="card head">
-                <span>
-                  Planning since{" "}
-                  {new Date(board.planningSince).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                </span>
-                <button type="button" onClick={() => void run(api.finishPlanning)}>
-                  List done
-                </button>
-              </div>
-            )}
+            </div>
           </section>
 
           <section aria-labelledby="recipes">

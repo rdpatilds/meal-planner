@@ -143,6 +143,17 @@ test("Start planning then List done finishes one session", async () => {
   expect(planningSessions(listEvents(db)).finished).toHaveLength(1);
 });
 
+test("Start planning again replaces a forgotten start: the session is measured from the second one", async () => {
+  recordEvent(db, "planning_started", new Date(Date.now() - 7 * 24 * 60 * 60_000));
+  const restarted = await send("POST", "/api/planning/start");
+  expect(restarted.status).toBe(201);
+  expect(Date.now() - Date.parse(restarted.json.planningSince)).toBeLessThan(60_000);
+  await send("POST", "/api/planning/finish");
+  const { finished } = planningSessions(listEvents(db));
+  expect(finished).toHaveLength(1);
+  expect(finished[0]!.end.getTime() - finished[0]!.start.getTime()).toBeLessThan(60_000);
+});
+
 test("List done with no session started is refused and records nothing", async () => {
   const { status, json } = await send("POST", "/api/planning/finish");
   expect(status).toBe(400);
