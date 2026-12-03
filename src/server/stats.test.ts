@@ -1,8 +1,17 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import type { EventType, StoredEvent } from "./db";
 import { planningSessions, statsLines } from "./stats";
 
-// Local time, so the weeks fall the same in every machine time zone. December 2026: Sundays are
+// Weeks are local time. Pin a zone away from UTC (CI and `bun test` often run in UTC, where local
+// and UTC weeks agree) so a switch to UTC week starts fails here. Set before any fixture is built.
+const previousTZ = process.env.TZ;
+process.env.TZ = "America/New_York";
+afterAll(() => {
+  if (previousTZ === undefined) delete process.env.TZ;
+  else process.env.TZ = previousTZ;
+});
+
+// Fixtures are built in that local time. December 2026: Sundays are
 // 29 Nov, 6, 13 and 20 Dec. `now` is Wednesday 16 Dec, 15:00, so the weeks are
 // Sun 29 Nov - Sat 5 Dec, Sun 6 - Sat 12 Dec, and Sun 13 Dec - now.
 const local = (d: number, h = 12, min = 0, month = 11) => new Date(2026, month, d, h, min);
