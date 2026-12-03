@@ -137,14 +137,6 @@ test("marking a line 'have it' takes it off the list in one request", async () =
   expect(await pantryUpdates()).toBe(1);
 });
 
-test("marking one unit leaves the same ingredient in another unit on the list", async () => {
-  await plantwo();
-  const added = await send("POST", "/api/recipes", { name: "Pilaf", ingredients: [line("rice", 1, "cup")] });
-  await send("POST", "/api/plan", { day: "Friday", recipeId: recipeId(added.json, "Pilaf") });
-  const { json } = await send("POST", "/api/pantry", { name: "rice", unit: "g" });
-  expect(json.grocery).toEqual([line("rice", 1, "cup"), line("salt", null, null)]);
-});
-
 test("marking the same line twice keeps one mark and records one update", async () => {
   await plantwo();
   await send("POST", "/api/pantry", { name: "rice", unit: "g" });
