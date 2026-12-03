@@ -96,17 +96,22 @@ test.each([
   ["a quantity sent as text", "/api/recipes", { name: "Soup", ingredients: [{ name: "salt", quantity: "2", unit: null }] }],
   ["a day that is not a weekday", "/api/plan", { day: "Funday", recipeId: 1 }],
   ["a body that is not JSON", "/api/recipes", "not json"],
+  ["an item with no name", "/api/pantry", { name: " ", unit: null }],
+  ["a unit sent as a number", "/api/pantry", { name: "rice", unit: 5 }],
 ])("rejects %s with a message", async (_label, path, body) => {
   const { status, json } = await send("POST", path, body);
   expect(status).toBe(400);
   expect(typeof json.error).toBe("string");
-  expect((await send("GET", "/api/board")).json.recipes).toEqual([]);
+  const after = (await send("GET", "/api/board")).json;
+  expect(after.recipes).toEqual([]);
+  expect(after.pantry).toEqual([]);
 });
 
 test("missing recipes and plan entries answer 404", async () => {
   expect((await send("POST", "/api/plan", { day: "Monday", recipeId: 999 })).status).toBe(404);
   expect((await send("DELETE", "/api/recipes/999")).status).toBe(404);
   expect((await send("DELETE", "/api/plan/999")).status).toBe(404);
+  expect((await send("DELETE", "/api/pantry/999")).status).toBe(404);
 });
 
 test("removing a plan entry takes its lines off the list", async () => {
@@ -125,8 +130,10 @@ test("removing a recipe removes its plan entries and its grocery lines", async (
   expect(json.grocery).toEqual([line("Rice", 300, "G")]);
 });
 
-test("recipes and the plan are still there after a restart", async () => {
-  const before = await plantwo();
+test("recipes, the plan and the pantry are still there after a restart", async () => {
+  await plantwo();
+  const before = (await send("POST", "/api/pantry", { name: "rice", unit: "g" })).json;
+  expect(before.grocery).toEqual([line("salt", null, null)]);
   const path = db.filename;
   db.close();
   db = openDb(path); // reassigned so afterEach closes the reopened handle
@@ -159,4 +166,43 @@ test("List done with no session started is refused and records nothing", async (
   expect(status).toBe(400);
   expect(json.error).toBe("Press Start planning first.");
   expect(listEvents(db)).toEqual([]);
+});
+
+const pantryUpdates = () => listEvents(db).filter((e) => e.type === "pantry_updated").length;
+
+test("marking a line 'have it' takes it off the list in one request", async () => {
+  await plantwo();
+  const { status, json } = await send("POST", "/api/pantry", { name: "rice", unit: "g" });
+  expect(status).toBe(201);
+  expect(json.grocery).toEqual([line("salt", null, null)]);
+  expect(json.pantry).toEqual([{ id: expect.any(Number), name: "rice", unit: "g" }]);
+  expect(pantryUpdates()).toBe(1);
+});
+
+test("marking the same line twice keeps one mark and records one update", async () => {
+  await plantwo();
+  await send("POST", "/api/pantry", { name: "rice", unit: "g" });
+  const { status, json } = await send("POST", "/api/pantry", { name: " RICE ", unit: "G" });
+  expect(status).toBe(201);
+  expect(json.pantry).toHaveLength(1);
+  expect(pantryUpdates()).toBe(1);
+});
+
+test("undoing a mark puts the line back and records an update", async () => {
+  await plantwo();
+  const marked = (await send("POST", "/api/pantry", { name: "rice", unit: "g" })).json;
+  const { status, json } = await send("DELETE", `/api/pantry/${marked.pantry[0].id}`);
+  expect(status).toBe(200);
+  expect(json.grocery).toEqual([line("rice", 500, "g"), line("salt", null, null)]);
+  expect(json.pantry).toEqual([]);
+  expect(pantryUpdates()).toBe(2);
+});
+
+test("a mark is saved even when its event cannot be recorded", async () => {
+  await plantwo();
+  // Writing an event fails; reading them still works, since the board reads them for the planning state.
+  db.exec("CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'no events'); END;");
+  const { status, json } = await send("POST", "/api/pantry", { name: "rice", unit: "g" });
+  expect(status).toBe(201);
+  expect(json.pantry.map((p: Board["pantry"][number]) => p.name)).toEqual(["rice"]);
 });

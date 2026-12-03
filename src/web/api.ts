@@ -25,3 +25,5 @@ export const addPlanEntry = (day: string, recipeId: number) => call("POST", "/ap
 export const deletePlanEntry = (id: number) => call("DELETE", `/api/plan/${id}`);
 export const startPlanning = () => call("POST", "/api/planning/start");
 export const finishPlanning = () => call("POST", "/api/planning/finish");
+export const markHave = (name: string, unit: string | null) => call("POST", "/api/pantry", { name, unit });
+export const undoHave = (id: number) => call("DELETE", `/api/pantry/${id}`);

@@ -78,6 +78,10 @@ export function App() {
     if (window.confirm(`Take "${recipeName}" off ${day}?`)) void run(() => api.deletePlanEntry(id));
   }
 
+  function undoHave(id: number, name: string) {
+    if (window.confirm(`Put "${name}" back on the list?`)) void run(() => api.undoHave(id));
+  }
+
   // The recipe a day's picker shows: the one picked there if it still exists, else the first.
   const chosen = (day: string): string => {
     const ids = board?.recipes.map((r) => String(r.id)) ?? [];
@@ -216,15 +220,40 @@ export function App() {
 
           <section aria-labelledby="grocery">
             <h2 id="grocery">Grocery list</h2>
-            {board.grocery.length === 0 ? (
-              <p>Nothing planned yet.</p>
-            ) : (
-              <ul className="card">
-                {board.grocery.map((l, i) => (
-                  // The list is computed and holds no state of its own, so the position is key enough.
-                  <li key={i}>{formatLine(l)}</li>
+            {board.grocery.length > 0 ? (
+              <ul className="card list">
+                {board.grocery.map((l) => (
+                  // Keyed on what the line is, so focus stays put when a line above it drops off.
+                  <li key={`${l.name}|${l.unit}|${l.quantity === null}`} className="head">
+                    <span>{formatLine(l)}</span>
+                    <button type="button" aria-label={`Have it: ${formatLine(l)}`} onClick={() => void run(() => api.markHave(l.name, l.unit))}>
+                      Have it
+                    </button>
+                  </li>
                 ))}
               </ul>
+            ) : board.plan.some((d) => d.entries.length > 0) ? (
+              <p>You have everything on the list.</p>
+            ) : (
+              <p>Nothing planned yet.</p>
+            )}
+            {board.pantry.length > 0 && (
+              <>
+                <h3>Have it</h3>
+                <ul className="card list">
+                  {board.pantry.map((p) => {
+                    const what = [p.unit, p.name].filter((s) => s !== null).join(" ");
+                    return (
+                      <li key={p.id} className="head">
+                        <span>{what}</span>
+                        <button type="button" aria-label={`Undo have it: ${what}`} onClick={() => undoHave(p.id, p.name)}>
+                          Undo
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
             )}
           </section>
         </>
