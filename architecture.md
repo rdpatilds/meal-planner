@@ -15,7 +15,7 @@
 
 ## Shape
 - Browser UI (React) -> HTTP API under `/api` (Hono) -> one SQLite file.
-- The screen reads `GET /api/board` (recipes, the week and the grocery list together), and every write answers with the same board, so the UI always shows what the server holds.
+- The screen reads `GET /api/board` (recipes, the week, the grocery list and the pantry together), and every write answers with the same board, so the UI always shows what the server holds.
 - `src/server/app.ts`: the API routes for recipes, plan, grocery list, pantry, planning sessions and waste log, plus `/health`.
 - `src/server/db.ts`: the SQLite file and its tables (schema changes are additive), `EVENT_TYPES`, the one list of event names, and `WEEKDAYS`, the one list of day names (the UI reads them from the server).
 - `src/server/main.ts`: production entry; reads `PORT` and `DATA_DIR` (default `data/`).
@@ -27,7 +27,7 @@
 ## Data
 - Recipe: name, and a list of ingredient lines (name, optional quantity, optional unit).
 - Plan entry: a weekday (Monday to Sunday) and a recipe; any number per day; one current week.
-- Pantry item: ingredient name; from Phase 2 also optional quantity, unit and use-by date.
+- Pantry item: ingredient name and unit, as on the grocery line it was marked from ("have it", Phase 1). It takes every list line with the same matching key off the list. From Phase 2 also optional quantity and use-by date.
 - Grocery list: computed on request, never stored. Matching key is the ingredient name lowercased and trimmed, plus the unit exactly as typed (lowercased, trimmed). Lines whose units differ stay separate. A line with no quantity never merges into a quantified one; identical quantity-less lines show once.
 - Events (`EVENT_TYPES`): `planning_started`, `planning_finished`, `pantry_updated`, `item_thrown_out`, each with a timestamp. A finished session is the time from a `planning_started` to the next `planning_finished`.
 
