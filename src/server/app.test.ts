@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
-import { createApp } from "./app";
+import { createApp, type Board } from "./app";
 import { openDb, recordEvent } from "./db";
 
 let dir: string;
@@ -40,4 +40,81 @@ test("stats prints the same format with no database at all", () => {
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }
+});
+
+async function send(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
+  const res = await createApp(db).request(path, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+  });
+  return { status: res.status, json: await res.json() };
+}
+
+const line = (name: string, quantity: number | null, unit: string | null) => ({ name, quantity, unit });
+const recipeId = (b: Board, name: string) => b.recipes.find((r) => r.name === name)!.id;
+const day = (b: Board, d: string) => b.plan.find((p) => p.day === d)!;
+
+async function plantwo(): Promise<Board> {
+  await send("POST", "/api/recipes", { name: "Rice bowl", ingredients: [line("rice", 200, "g"), line("salt", null, null)] });
+  const added = await send("POST", "/api/recipes", { name: "Fried rice", ingredients: [line(" Rice ", 300, "G")] });
+  expect(added.status).toBe(201);
+  await send("POST", "/api/plan", { day: "Monday", recipeId: recipeId(added.json, "Rice bowl") });
+  const planned = await send("POST", "/api/plan", { day: "Wednesday", recipeId: recipeId(added.json, "Fried rice") });
+  expect(planned.status).toBe(201);
+  return planned.json;
+}
+
+test("two recipes on two days give one combined grocery list", async () => {
+  await plantwo();
+  const { status, json } = await send("GET", "/api/board");
+  expect(status).toBe(200);
+  expect(json.grocery).toEqual([line("rice", 500, "g"), line("salt", null, null)]);
+  expect(json.plan.map((p: Board["plan"][number]) => p.day)).toEqual(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]);
+  expect(day(json, "Monday").entries.map((e) => e.recipeName)).toEqual(["Rice bowl"]);
+  expect(day(json, "Wednesday").entries.map((e) => e.recipeName)).toEqual(["Fried rice"]);
+});
+
+test.each([
+  ["an empty recipe name", "/api/recipes", { name: "  ", ingredients: [] }],
+  ["an empty ingredient name", "/api/recipes", { name: "Soup", ingredients: [line(" ", 1, null)] }],
+  ["a negative quantity", "/api/recipes", { name: "Soup", ingredients: [line("salt", -1, "g")] }],
+  ["a quantity sent as text", "/api/recipes", { name: "Soup", ingredients: [{ name: "salt", quantity: "2", unit: null }] }],
+  ["a day that is not a weekday", "/api/plan", { day: "Funday", recipeId: 1 }],
+  ["a body that is not JSON", "/api/recipes", "not json"],
+])("rejects %s with a message", async (_label, path, body) => {
+  const { status, json } = await send("POST", path, body);
+  expect(status).toBe(400);
+  expect(typeof json.error).toBe("string");
+  expect((await send("GET", "/api/board")).json.recipes).toEqual([]);
+});
+
+test("missing recipes and plan entries answer 404", async () => {
+  expect((await send("POST", "/api/plan", { day: "Monday", recipeId: 999 })).status).toBe(404);
+  expect((await send("DELETE", "/api/recipes/999")).status).toBe(404);
+  expect((await send("DELETE", "/api/plan/999")).status).toBe(404);
+});
+
+test("removing a plan entry takes its lines off the list", async () => {
+  const b = await plantwo();
+  const { status, json } = await send("DELETE", `/api/plan/${day(b, "Wednesday").entries[0]!.id}`);
+  expect(status).toBe(200);
+  expect(json.grocery).toEqual([line("rice", 200, "g"), line("salt", null, null)]);
+});
+
+test("removing a recipe removes its plan entries and its grocery lines", async () => {
+  const b = await plantwo();
+  const { status, json } = await send("DELETE", `/api/recipes/${recipeId(b, "Rice bowl")}`);
+  expect(status).toBe(200);
+  expect(json.recipes.map((r: Board["recipes"][number]) => r.name)).toEqual(["Fried rice"]);
+  expect(day(json, "Monday").entries).toEqual([]);
+  expect(json.grocery).toEqual([line("Rice", 300, "G")]);
+});
+
+test("recipes and the plan are still there after a restart", async () => {
+  const before = await plantwo();
+  const path = db.filename;
+  db.close();
+  db = openDb(path); // reassigned so afterEach closes the reopened handle
+  expect((await send("GET", "/api/board")).json).toEqual(before);
 });
