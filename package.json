@@ -4,9 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "bun scripts/dev.ts",
-    "build": "vite build",
+    "build": "bun x vite build",
     "start": "bun src/server/main.ts",
-    "check": "tsc --noEmit && bun test",
+    "check": "bun x tsc --noEmit && bun test",
     "stats": "bun scripts/stats.ts"
   },
   "dependencies": {

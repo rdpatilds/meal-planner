@@ -9,7 +9,8 @@
 - Develop: `bun run dev` (Vite dev server for the UI with the API server beside it)
 - Start (production mode): `bun run start`, one Bun process serving the API and the built UI, reading the port from `PORT` (default 3000)
 - Health: `GET /health` answers `200 ok` once the app is ready
-- Test everything: `bun run check` (`tsc --noEmit`, then `bun test`). CI runs exactly this.
+- Test everything: `bun run check` (`bun x tsc --noEmit`, then `bun test`). CI runs exactly this.
+- In `package.json` scripts, call installed tools through `bun x` (`bun x tsc`, `bun x vite`), never by bare name: on Windows with Smart App Control the bare launchers in `node_modules/.bin` are blocked.
 - The bet's command: `bun run stats`
 
 ## Shape
