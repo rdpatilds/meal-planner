@@ -1,11 +1,11 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { IngredientLine } from "./grocery";
+import { matchKey, type IngredientLine, type PantryMark } from "./grocery";
 
 // Every event the app records, named once. The server writes them and `bun run stats` reads them,
 // so both import this list instead of typing the strings. Add your product's events here.
-export const EVENT_TYPES = ["opened"] as const;
+export const EVENT_TYPES = ["opened", "pantry_updated"] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
 // The days of the one current week, in order, named once. The UI reads them from the server.
@@ -14,6 +14,7 @@ export type Weekday = (typeof WEEKDAYS)[number];
 
 export type Recipe = { id: number; name: string; ingredients: IngredientLine[] };
 export type PlanDay = { day: Weekday; entries: { id: number; recipeId: number; recipeName: string }[] };
+export type PantryItem = PantryMark & { id: number };
 
 // One SQLite file holds the app's data. Tables are created here, and schema changes
 // are additive: add a table or a column, never drop or rename one.
@@ -45,6 +46,15 @@ export function openDb(path: string): Database {
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     day TEXT NOT NULL,
     recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+  );`);
+  // What the owner has at home. `key` is grocery.ts's matchKey, computed in TypeScript (SQLite's
+  // lower() only folds ASCII), so marking the same name and unit twice keeps one row.
+  db.exec(`CREATE TABLE IF NOT EXISTS pantry_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    unit TEXT,
     created_at TEXT NOT NULL
   );`);
   return db;
@@ -124,4 +134,22 @@ export function plannedIngredientLines(db: Database): IngredientLine[] {
        ORDER BY p.id, i.position`,
     )
     .all() as IngredientLine[];
+}
+
+/** Mark something as at home. False when the same name and unit was already marked. */
+export function markHave(db: Database, mark: PantryMark): boolean {
+  return (
+    db
+      .query("INSERT OR IGNORE INTO pantry_items (key, name, unit, created_at) VALUES (?, ?, ?, ?)")
+      .run(matchKey(mark.name, mark.unit), mark.name, mark.unit, new Date().toISOString()).changes > 0
+  );
+}
+
+/** Take a mark away, which puts its lines back on the list. False when there was none. */
+export function undoHave(db: Database, id: number): boolean {
+  return db.query("DELETE FROM pantry_items WHERE id = ?").run(id).changes > 0;
+}
+
+export function listPantry(db: Database): PantryItem[] {
+  return db.query("SELECT id, name, unit FROM pantry_items ORDER BY name COLLATE NOCASE, id").all() as PantryItem[];
 }

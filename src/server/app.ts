@@ -6,21 +6,38 @@ import {
   countEvents,
   deletePlanEntry,
   deleteRecipe,
+  listPantry,
   listPlan,
   listRecipes,
+  markHave,
   plannedIngredientLines,
+  recordEvent,
+  undoHave,
   WEEKDAYS,
+  type EventType,
+  type PantryItem,
   type PlanDay,
   type Recipe,
   type Weekday,
 } from "./db";
-import { buildGroceryList, type GroceryLine, type IngredientLine } from "./grocery";
+import { buildGroceryList, type GroceryLine, type IngredientLine, type PantryMark } from "./grocery";
 
 /** Everything the screen shows. Every write answers with it, so the UI only ever shows the server's state. */
-export type Board = { recipes: Recipe[]; plan: PlanDay[]; grocery: GroceryLine[] };
+export type Board = { recipes: Recipe[]; plan: PlanDay[]; grocery: GroceryLine[]; pantry: PantryItem[] };
 
 function board(db: Database): Board {
-  return { recipes: listRecipes(db), plan: listPlan(db), grocery: buildGroceryList(plannedIngredientLines(db)) };
+  const pantry = listPantry(db);
+  return { recipes: listRecipes(db), plan: listPlan(db), grocery: buildGroceryList(plannedIngredientLines(db), pantry), pantry };
+}
+
+// The user's data is already saved when this runs, so a failed event write is logged, not reported:
+// answering with an error would make a retry look necessary.
+function recordAfterSave(db: Database, type: EventType): void {
+  try {
+    recordEvent(db, type);
+  } catch (err) {
+    console.error(`Could not record the ${type} event:`, err);
+  }
 }
 
 class BadRequest extends Error {}
@@ -56,6 +73,14 @@ function parsePlanEntry(body: unknown): { day: Weekday; recipeId: number } {
   if (!day) throw new BadRequest(`The day must be one of ${WEEKDAYS.join(", ")}.`);
   if (!Number.isInteger(body.recipeId)) throw new BadRequest("Pick a recipe.");
   return { day, recipeId: body.recipeId as number };
+}
+
+function parseMark(body: unknown): PantryMark {
+  if (!isObject(body)) throw new BadRequest("Send the item you have.");
+  const name = requiredName(body.name, "The item");
+  const { unit } = body;
+  if (unit !== null && typeof unit !== "string") throw new BadRequest(`The unit of ${name} must be text.`);
+  return { name, unit: unit?.trim() || null };
 }
 
 async function jsonBody(c: Context): Promise<unknown> {
@@ -96,6 +121,15 @@ export function createApp(db: Database): Hono {
   });
   app.delete("/api/plan/:id", (c) => {
     if (!deletePlanEntry(db, Number(c.req.param("id")))) return notFound(c, "plan entry");
+    return c.json(board(db));
+  });
+  app.post("/api/pantry", async (c) => {
+    if (markHave(db, parseMark(await jsonBody(c)))) recordAfterSave(db, "pantry_updated");
+    return c.json(board(db), 201);
+  });
+  app.delete("/api/pantry/:id", (c) => {
+    if (!undoHave(db, Number(c.req.param("id")))) return notFound(c, "pantry item");
+    recordAfterSave(db, "pantry_updated");
     return c.json(board(db));
   });
   return app;
