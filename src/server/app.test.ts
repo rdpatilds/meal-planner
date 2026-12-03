@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
 import { createApp, type Board } from "./app";
-import { openDb, recordEvent } from "./db";
+import { listEvents, openDb, recordEvent } from "./db";
+import { planningSessions } from "./stats";
 
 let dir: string;
 let db: Database;
@@ -25,21 +26,34 @@ test("health answers ok", async () => {
   expect(await res.text()).toBe("ok");
 });
 
-test("events are counted by type, with zeros for types not seen", async () => {
-  expect(await (await createApp(db).request("/api/events/count")).json()).toEqual({ opened: 0 });
-  recordEvent(db, "opened");
-  recordEvent(db, "opened");
-  expect(await (await createApp(db).request("/api/events/count")).json()).toEqual({ opened: 2 });
-});
+const emptyStats = [
+  "Pantry Pilot stats (last 21 days)",
+  "planning sessions finished: 0",
+  "median planning minutes: -",
+  "thrown out per week, oldest first: 0, 0, 0",
+  "weeks with a pantry update: 0 of 3",
+];
 
-test("stats prints the same format with no database at all", () => {
+function stats(dataDir: string): string[] {
+  const p = Bun.spawnSync(["bun", "scripts/stats.ts"], { env: { ...process.env, DATA_DIR: dataDir }, stdout: "pipe" });
+  return p.stdout.toString().trim().split("\n").map((l) => l.trimEnd());
+}
+
+test("stats prints the same five lines with no database at all", () => {
   const empty = mkdtempSync(join(tmpdir(), "stats-test-"));
   try {
-    const p = Bun.spawnSync(["bun", "scripts/stats.ts"], { env: { ...process.env, DATA_DIR: empty }, stdout: "pipe" });
-    expect(p.stdout.toString().trim()).toBe("opened 0");
+    expect(stats(empty)).toEqual(emptyStats);
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }
+});
+
+test("stats reads the sessions recorded in the data folder", () => {
+  const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
+  recordEvent(db, "planning_started", minutesAgo(20));
+  recordEvent(db, "planning_finished", minutesAgo(8));
+  const [title, , , ...rest] = emptyStats;
+  expect(stats(dir)).toEqual([title!, "planning sessions finished: 1", "median planning minutes: 12.0", ...rest]);
 });
 
 async function send(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
@@ -117,4 +131,21 @@ test("recipes and the plan are still there after a restart", async () => {
   db.close();
   db = openDb(path); // reassigned so afterEach closes the reopened handle
   expect((await send("GET", "/api/board")).json).toEqual(before);
+});
+
+test("Start planning then List done finishes one session", async () => {
+  const started = await send("POST", "/api/planning/start");
+  expect(started.status).toBe(201);
+  expect(typeof started.json.planningSince).toBe("string");
+  const finished = await send("POST", "/api/planning/finish");
+  expect(finished.status).toBe(201);
+  expect(finished.json.planningSince).toBeNull();
+  expect(planningSessions(listEvents(db)).finished).toHaveLength(1);
+});
+
+test("List done with no session started is refused and records nothing", async () => {
+  const { status, json } = await send("POST", "/api/planning/finish");
+  expect(status).toBe(400);
+  expect(json.error).toBe("Press Start planning first.");
+  expect(listEvents(db)).toEqual([]);
 });

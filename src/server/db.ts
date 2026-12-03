@@ -4,13 +4,15 @@ import { dirname } from "node:path";
 import type { IngredientLine } from "./grocery";
 
 // Every event the app records, named once. The server writes them and `bun run stats` reads them,
-// so both import this list instead of typing the strings. Add your product's events here.
-export const EVENT_TYPES = ["opened"] as const;
+// so both import this list instead of typing the strings.
+export const EVENT_TYPES = ["planning_started", "planning_finished", "pantry_updated", "item_thrown_out"] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
 // The days of the one current week, in order, named once. The UI reads them from the server.
 export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
+
+export type StoredEvent = { type: EventType; at: Date };
 
 export type Recipe = { id: number; name: string; ingredients: IngredientLine[] };
 export type PlanDay = { day: Weekday; entries: { id: number; recipeId: number; recipeName: string }[] };
@@ -54,14 +56,13 @@ export function recordEvent(db: Database, type: EventType, at = new Date()): voi
   db.query("INSERT INTO events (type, at) VALUES (?, ?)").run(type, at.toISOString());
 }
 
-/** How many events of each type were recorded. Types with none still appear, with 0. */
-export function countEvents(db: Database): Record<EventType, number> {
-  const counts = Object.fromEntries(EVENT_TYPES.map((t) => [t, 0])) as Record<EventType, number>;
-  const rows = db.query("SELECT type, COUNT(*) AS n FROM events GROUP BY type").all() as { type: string; n: number }[];
-  for (const row of rows) {
-    if ((EVENT_TYPES as readonly string[]).includes(row.type)) counts[row.type as EventType] = row.n;
-  }
-  return counts;
+/** Every recorded event of a known type, oldest first. Rows with any other type are skipped. */
+export function listEvents(db: Database): StoredEvent[] {
+  const rows = db.query("SELECT type, at FROM events ORDER BY at, id").all() as { type: string; at: string }[];
+  return rows.flatMap(({ type, at }) => {
+    const known = EVENT_TYPES.find((t) => t === type);
+    return known ? [{ type: known, at: new Date(at) }] : [];
+  });
 }
 
 /** Save a recipe and its ingredient lines together. Callers pass trimmed, validated values. */

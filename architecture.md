@@ -15,7 +15,7 @@
 
 ## Shape
 - Browser UI (React) -> HTTP API under `/api` (Hono) -> one SQLite file.
-- The screen reads `GET /api/board` (recipes, the week and the grocery list together), and every write answers with the same board, so the UI always shows what the server holds.
+- The screen reads `GET /api/board` (recipes, the week, the grocery list and whether a planning session is open, together), and every write answers with the same board, so the UI always shows what the server holds.
 - `src/server/app.ts`: the API routes for recipes, plan, grocery list, pantry, planning sessions and waste log, plus `/health`.
 - `src/server/db.ts`: the SQLite file and its tables (schema changes are additive), `EVENT_TYPES`, the one list of event names, and `WEEKDAYS`, the one list of day names (the UI reads them from the server).
 - `src/server/main.ts`: production entry; reads `PORT` and `DATA_DIR` (default `data/`).

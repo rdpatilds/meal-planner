@@ -92,6 +92,27 @@ export function App() {
         !error && <p>Loading…</p>
       ) : (
         <>
+          <section aria-labelledby="planning">
+            <h2 id="planning">Planning</h2>
+            {board.planningSince === null ? (
+              <div className="card">
+                <button type="button" onClick={() => void run(api.startPlanning)}>
+                  Start planning
+                </button>
+              </div>
+            ) : (
+              <div className="card head">
+                <span>
+                  Planning since{" "}
+                  {new Date(board.planningSince).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                </span>
+                <button type="button" onClick={() => void run(api.finishPlanning)}>
+                  List done
+                </button>
+              </div>
+            )}
+          </section>
+
           <section aria-labelledby="recipes">
             <h2 id="recipes">Recipes</h2>
             <form onSubmit={saveRecipe} className="card">
