@@ -21,8 +21,6 @@ export function buildGroceryList(lines: IngredientLine[]): GroceryLine[] {
   const byKey = new Map<string, GroceryLine>();
   for (const line of lines) {
     const name = line.name.trim();
-    // The server never stores an empty name; this only keeps a blank line off the list.
-    if (name === "") continue;
     const unit = line.unit?.trim() || null;
     const key = [norm(name), norm(unit), line.quantity === null ? "no quantity" : "a quantity"].join("\u0000");
     const seen = byKey.get(key);
