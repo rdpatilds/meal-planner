@@ -3,6 +3,7 @@ import "./App.css";
 import type { Board } from "../server/app";
 import type { GroceryLine } from "../server/grocery";
 import * as api from "./api";
+import { parseQuantity } from "./quantity";
 
 type DraftLine = { key: number; name: string; quantity: string; unit: string };
 
@@ -45,10 +46,14 @@ export function App() {
 
   async function saveRecipe(e: FormEvent) {
     e.preventDefault();
-    const ingredients = lines
-      .filter((l) => l.name.trim() || l.quantity.trim() || l.unit.trim())
-      .map((l) => ({ name: l.name, quantity: l.quantity.trim() === "" ? null : Number(l.quantity), unit: l.unit || null }));
-    if (await run(() => api.addRecipe(recipeName, ingredients))) {
+    // Parsing inside the request means a quantity that can't be read shows as the error, form kept.
+    const save = async () => {
+      const ingredients = lines
+        .filter((l) => l.name.trim() || l.quantity.trim() || l.unit.trim())
+        .map((l) => ({ name: l.name, quantity: parseQuantity(l.quantity), unit: l.unit || null }));
+      return api.addRecipe(recipeName, ingredients);
+    };
+    if (await run(save)) {
       setRecipeName("");
       setLines([blankLine()]);
     }
@@ -103,13 +108,7 @@ export function App() {
                   </label>
                   <label className="small">
                     Quantity
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={l.quantity}
-                      onChange={(e) => setLine(l.key, { quantity: e.target.value })}
-                    />
+                    <input value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value })} />
                   </label>
                   <label className="small">
                     Unit
