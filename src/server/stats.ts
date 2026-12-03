@@ -1,7 +1,6 @@
 // The bet's numbers, worked out from the recorded events. Pure: no database, no clock.
 import type { EventType, StoredEvent } from "./db";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKS = 3;
 
 export type PlanningSessions = { finished: { start: Date; end: Date }[]; openSince: Date | null };
@@ -33,14 +32,23 @@ function median(values: number[]): number | null {
 }
 
 /**
- * The five lines `bun run stats` prints. The window is the 21 days ending at `now`, split into
- * three 7-day weeks ending at `now`, oldest first. Each week includes its end and excludes its start.
+ * The five lines `bun run stats` prints. The window is the current week (Sunday 00:00 local time
+ * up to `now`, possibly partial) and the two full Sunday-to-Saturday weeks before it, oldest first.
+ * The header keeps saying 21 days, as the PRD's output does.
  */
 export function statsLines(events: StoredEvent[], now: Date): string[] {
+  // Sunday 00:00 local time of the week containing `now`, then the two before it, oldest first.
+  // The local Date constructor normalises month and year ends and lands on local midnight across DST.
+  const starts = Array.from(
+    { length: WEEKS },
+    (_, i) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() - 7 * (WEEKS - 1 - i)),
+  );
   // Which week (0 = oldest) a moment falls in, or -1 when it is outside the window.
   const week = (at: Date): number => {
-    const ago = now.getTime() - at.getTime();
-    return ago < 0 || ago >= WEEKS * 7 * DAY_MS ? -1 : WEEKS - 1 - Math.floor(ago / (7 * DAY_MS));
+    if (at < starts[0]! || at > now) return -1;
+    let w = WEEKS - 1;
+    while (at < starts[w]!) w--;
+    return w;
   };
   const perWeek = (type: EventType): number[] => {
     const counts: number[] = Array(WEEKS).fill(0);
