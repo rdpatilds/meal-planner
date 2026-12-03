@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
 import { createApp, type Board } from "./app";
-import { openDb, recordEvent } from "./db";
+import { listEvents, openDb, recordEvent } from "./db";
+import { planningSessions } from "./stats";
 
 let dir: string;
 let db: Database;
@@ -25,21 +26,34 @@ test("health answers ok", async () => {
   expect(await res.text()).toBe("ok");
 });
 
-test("events are counted by type, with zeros for types not seen", async () => {
-  expect(await (await createApp(db).request("/api/events/count")).json()).toEqual({ opened: 0, pantry_updated: 0 });
-  recordEvent(db, "opened");
-  recordEvent(db, "opened");
-  expect(await (await createApp(db).request("/api/events/count")).json()).toEqual({ opened: 2, pantry_updated: 0 });
-});
+const emptyStats = [
+  "Pantry Pilot stats (last 21 days)",
+  "planning sessions finished: 0",
+  "median planning minutes: -",
+  "thrown out per week, oldest first: 0, 0, 0",
+  "weeks with a pantry update: 0 of 3",
+];
 
-test("stats prints the same format with no database at all", () => {
+function stats(dataDir: string): string[] {
+  const p = Bun.spawnSync(["bun", "scripts/stats.ts"], { env: { ...process.env, DATA_DIR: dataDir }, stdout: "pipe" });
+  return p.stdout.toString().trim().split("\n").map((l) => l.trimEnd());
+}
+
+test("stats prints the same five lines with no database at all", () => {
   const empty = mkdtempSync(join(tmpdir(), "stats-test-"));
   try {
-    const p = Bun.spawnSync(["bun", "scripts/stats.ts"], { env: { ...process.env, DATA_DIR: empty }, stdout: "pipe" });
-    expect(p.stdout.toString().trim()).toBe("opened 0\npantry_updated 0");
+    expect(stats(empty)).toEqual(emptyStats);
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }
+});
+
+test("stats reads the sessions recorded in the data folder", () => {
+  const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
+  recordEvent(db, "planning_started", minutesAgo(20));
+  recordEvent(db, "planning_finished", minutesAgo(8));
+  const [title, , , ...rest] = emptyStats;
+  expect(stats(dir)).toEqual([title!, "planning sessions finished: 1", "median planning minutes: 12.0", ...rest]);
 });
 
 async function send(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
@@ -126,7 +140,35 @@ test("recipes, the plan and the pantry are still there after a restart", async (
   expect((await send("GET", "/api/board")).json).toEqual(before);
 });
 
-const pantryUpdates = async () => (await send("GET", "/api/events/count")).json.pantry_updated;
+test("Start planning then List done finishes one session", async () => {
+  const started = await send("POST", "/api/planning/start");
+  expect(started.status).toBe(201);
+  expect(typeof started.json.planningSince).toBe("string");
+  const finished = await send("POST", "/api/planning/finish");
+  expect(finished.status).toBe(201);
+  expect(finished.json.planningSince).toBeNull();
+  expect(planningSessions(listEvents(db)).finished).toHaveLength(1);
+});
+
+test("Start planning again replaces a forgotten start: the session is measured from the second one", async () => {
+  recordEvent(db, "planning_started", new Date(Date.now() - 7 * 24 * 60 * 60_000));
+  const restarted = await send("POST", "/api/planning/start");
+  expect(restarted.status).toBe(201);
+  expect(Date.now() - Date.parse(restarted.json.planningSince)).toBeLessThan(60_000);
+  await send("POST", "/api/planning/finish");
+  const { finished } = planningSessions(listEvents(db));
+  expect(finished).toHaveLength(1);
+  expect(finished[0]!.end.getTime() - finished[0]!.start.getTime()).toBeLessThan(60_000);
+});
+
+test("List done with no session started is refused and records nothing", async () => {
+  const { status, json } = await send("POST", "/api/planning/finish");
+  expect(status).toBe(400);
+  expect(json.error).toBe("Press Start planning first.");
+  expect(listEvents(db)).toEqual([]);
+});
+
+const pantryUpdates = () => listEvents(db).filter((e) => e.type === "pantry_updated").length;
 
 test("marking a line 'have it' takes it off the list in one request", async () => {
   await plantwo();
@@ -134,7 +176,7 @@ test("marking a line 'have it' takes it off the list in one request", async () =
   expect(status).toBe(201);
   expect(json.grocery).toEqual([line("salt", null, null)]);
   expect(json.pantry).toEqual([{ id: expect.any(Number), name: "rice", unit: "g" }]);
-  expect(await pantryUpdates()).toBe(1);
+  expect(pantryUpdates()).toBe(1);
 });
 
 test("marking the same line twice keeps one mark and records one update", async () => {
@@ -143,7 +185,7 @@ test("marking the same line twice keeps one mark and records one update", async 
   const { status, json } = await send("POST", "/api/pantry", { name: " RICE ", unit: "G" });
   expect(status).toBe(201);
   expect(json.pantry).toHaveLength(1);
-  expect(await pantryUpdates()).toBe(1);
+  expect(pantryUpdates()).toBe(1);
 });
 
 test("undoing a mark puts the line back and records an update", async () => {
@@ -153,12 +195,13 @@ test("undoing a mark puts the line back and records an update", async () => {
   expect(status).toBe(200);
   expect(json.grocery).toEqual([line("rice", 500, "g"), line("salt", null, null)]);
   expect(json.pantry).toEqual([]);
-  expect(await pantryUpdates()).toBe(2);
+  expect(pantryUpdates()).toBe(2);
 });
 
 test("a mark is saved even when its event cannot be recorded", async () => {
   await plantwo();
-  db.exec("DROP TABLE events");
+  // Writing an event fails; reading them still works, since the board reads them for the planning state.
+  db.exec("CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'no events'); END;");
   const { status, json } = await send("POST", "/api/pantry", { name: "rice", unit: "g" });
   expect(status).toBe(201);
   expect(json.pantry.map((p: Board["pantry"][number]) => p.name)).toEqual(["rice"]);

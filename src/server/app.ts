@@ -3,9 +3,9 @@ import type { Database } from "bun:sqlite";
 import {
   addPlanEntry,
   addRecipe,
-  countEvents,
   deletePlanEntry,
   deleteRecipe,
+  listEvents,
   listPantry,
   listPlan,
   listRecipes,
@@ -21,13 +21,23 @@ import {
   type Weekday,
 } from "./db";
 import { buildGroceryList, type GroceryLine, type IngredientLine, type PantryMark } from "./grocery";
+import { planningSessions } from "./stats";
 
-/** Everything the screen shows. Every write answers with it, so the UI only ever shows the server's state. */
-export type Board = { recipes: Recipe[]; plan: PlanDay[]; grocery: GroceryLine[]; pantry: PantryItem[] };
+/**
+ * Everything the screen shows. Every write answers with it, so the UI only ever shows the server's state.
+ * `planningSince` is when the open planning session started, or null when none is open.
+ */
+export type Board = { recipes: Recipe[]; plan: PlanDay[]; grocery: GroceryLine[]; pantry: PantryItem[]; planningSince: string | null };
 
 function board(db: Database): Board {
   const pantry = listPantry(db);
-  return { recipes: listRecipes(db), plan: listPlan(db), grocery: buildGroceryList(plannedIngredientLines(db), pantry), pantry };
+  return {
+    recipes: listRecipes(db),
+    plan: listPlan(db),
+    grocery: buildGroceryList(plannedIngredientLines(db), pantry),
+    pantry,
+    planningSince: planningSessions(listEvents(db)).openSince?.toISOString() ?? null,
+  };
 }
 
 // The user's data is already saved when this runs, so a failed event write is logged, not reported:
@@ -103,7 +113,6 @@ export function createApp(db: Database): Hono {
   });
 
   app.get("/health", (c) => c.text("ok"));
-  app.get("/api/events/count", (c) => c.json(countEvents(db)));
 
   app.get("/api/board", (c) => c.json(board(db)));
   app.post("/api/recipes", async (c) => {
@@ -131,6 +140,16 @@ export function createApp(db: Database): Hono {
     if (!undoHave(db, Number(c.req.param("id")))) return notFound(c, "pantry item");
     recordAfterSave(db, "pantry_updated");
     return c.json(board(db));
+  });
+  // A planning session is its events: here they are the user's data, not a follow-up write.
+  app.post("/api/planning/start", (c) => {
+    recordEvent(db, "planning_started");
+    return c.json(board(db), 201);
+  });
+  app.post("/api/planning/finish", (c) => {
+    if (!planningSessions(listEvents(db)).openSince) throw new BadRequest("Press Start planning first.");
+    recordEvent(db, "planning_finished");
+    return c.json(board(db), 201);
   });
   return app;
 }
